@@ -8,69 +8,138 @@
 
 #include "nxs_wireless_client.h"
 #include "nxs_macaddr.h"
-#include "debug_led.h"
+#include "debug.h"
 
 #define NON_WAKEUP_RESET_REASON (RESET_PIN | RESET_SOFTWARE | RESET_POR | RESET_DEBUG)
 
 static const struct gpio_dt_spec btn_up   = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 static const struct gpio_dt_spec btn_down = GPIO_DT_SPEC_GET(DT_ALIAS(sw1), gpios);
 
-#if DT_NODE_EXISTS(DT_NODELABEL(p25q16h))
-static const struct device *ext_flash = DEVICE_DT_GET(DT_NODELABEL(p25q16h));
-#endif
+static struct gpio_callback btn_up_cb, btn_down_cb;
+static K_SEM_DEFINE(sem_button, 0, 1);
+static int pending_action; /* 1=up, -1=down */
 
-static void arm_wakeup_and_poweroff(void)
+static void btn_up_handler(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
-    gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
-    gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
-    gpio_pin_interrupt_configure_dt(&btn_up, GPIO_INT_LEVEL_ACTIVE);
-    gpio_pin_interrupt_configure_dt(&btn_down, GPIO_INT_LEVEL_ACTIVE);
-
-#if DT_NODE_EXISTS(DT_NODELABEL(p25q16h))
-    /* XIAOのオンボードQSPIフラッシュを明示的にディープパワーダウン。
-       やらないとSystem OFF中も~1mA食われ続ける */
-    if (device_is_ready(ext_flash)) {
-        pm_device_action_run(ext_flash, PM_DEVICE_ACTION_SUSPEND);
-    }
-#endif
-
-    hwinfo_clear_reset_cause();
-    sys_poweroff();
+    printk("btn_up_handler fired\n");
+    pending_action = 1;
+    k_sem_give(&sem_button);
 }
 
-int main(void)
+static void btn_down_handler(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
-    uint32_t reset_cause = 0;
-    hwinfo_get_reset_cause(&reset_cause);
+    printk("btn_down_handler fired\n");
+    pending_action = -1;
+    k_sem_give(&sem_button);
+}
 
-    if (reset_cause & NON_WAKEUP_RESET_REASON) {
-        /* 書き込み直後・通常リセット。何もせずSystem OFFへ */
-        arm_wakeup_and_poweroff();
-        return 0;
+static void buttons_init_edge(void) {
+    printk("run button init edge\n");
+    int ret;
+
+    if (!gpio_is_ready_dt(&btn_up) || !gpio_is_ready_dt(&btn_down)) {
+        printk("button gpio device not ready\n");
+        return;
     }
 
-    /* GPIOによるSystem OFFからの復帰 = ボタン押下起床 */
-    gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
-    gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
+    ret = gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
+    printk("configure btn_up: %d\n", ret);
 
-    bool up   = gpio_pin_get_dt(&btn_up) > 0;
-    bool down = gpio_pin_get_dt(&btn_down) > 0;
+    ret = gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
+    printk("configure btn_down: %d\n", ret);
 
-    if (up || down) {
-        bt_enable(NULL);
-        nxs_client_init(NXS_MAC, NXS_PIN);
-        debug_led_init();
+    ret = gpio_pin_interrupt_configure_dt(&btn_up, GPIO_INT_EDGE_TO_ACTIVE);
+    printk("interrupt configure btn_up: %d\n", ret);
 
-        int retry = 3;
-        bool ok = false;
-        while (retry-- && !ok) {
-            ok = up ? nxs_connect_up_disconnect()
-                     : nxs_connect_down_disconnect();
+    ret = gpio_pin_interrupt_configure_dt(&btn_down, GPIO_INT_EDGE_TO_ACTIVE);
+    printk("interrupt configure btn_down: %d\n", ret);
+
+    gpio_init_callback(&btn_up_cb, btn_up_handler, BIT(btn_up.pin));
+    ret = gpio_add_callback(btn_up.port, &btn_up_cb);
+    printk("add_callback btn_up: %d\n", ret);
+
+    gpio_init_callback(&btn_down_cb, btn_down_handler, BIT(btn_down.pin));
+    ret = gpio_add_callback(btn_down.port, &btn_down_cb);
+    printk("add_callback btn_down: %d\n", ret);
+}
+
+#if DT_NODE_EXISTS(DT_NODELABEL(p25q16h))
+static const struct device* ext_flash = DEVICE_DT_GET(DT_NODELABEL(p25q16h));
+#endif
+
+static void arm_wakeup_and_poweroff(void) {
+	gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
+	gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
+	gpio_pin_interrupt_configure_dt(&btn_up, GPIO_INT_LEVEL_ACTIVE);
+	gpio_pin_interrupt_configure_dt(&btn_down, GPIO_INT_LEVEL_ACTIVE);
+
+#if DT_NODE_EXISTS(DT_NODELABEL(p25q16h))
+	/* XIAOのオンボードQSPIフラッシュを明示的にディープパワーダウン。
+	   やらないとSystem OFF中も~1mA食われ続ける */
+	if (device_is_ready(ext_flash)) {
+		pm_device_action_run(ext_flash, PM_DEVICE_ACTION_SUSPEND);
+	}
+#endif
+
+	hwinfo_clear_reset_cause();
+	sys_poweroff();
+}
+
+static void run_once(bool up, bool down) {
+	printk("run once\n");
+	bt_enable(NULL);
+	printk("bt enabled\n");
+	nxs_client_init(NXS_MAC, NXS_PIN);
+	printk("nxs client initiated\n");
+	debug_led_init();
+	printk("led initiated\n");
+
+	int retry = 3;
+	bool ok	= false;
+	while (retry-- && !ok) {
+		ok = up ? nxs_connect_up_disconnect()
+			   : nxs_connect_down_disconnect();
+	}
+	printk("shift %s: %s\n", up ? "up" : "down", ok ? "ok" : "failed");
+	debug_led_shift_result(up, ok);
+}
+
+int main(void) {
+	debug_console_wait_ready();
+
+#if defined(CONFIG_APP_DEBUG_CONSOLE)
+    /* デバッグ時: System OFFに落とさず、エッジ割り込みで
+       ボタン入力を繰り返し受け付け続ける */
+    printk("NXS remote (debug console build)\n");
+    buttons_init_edge(); /* GPIO_INT_EDGE_TO_ACTIVEでの通常割り込み版 */
+    
+    int64_t last_press_ms = 0;
+    while (1) {
+        k_sem_take(&sem_button, K_FOREVER);
+
+        int64_t now = k_uptime_get();
+        if (now - last_press_ms < 300) {
+            continue; /* 直前の処理から300ms以内の再発火は無視 */
         }
-        printk("shift %s: %s\n", up ? "up" : "down", ok ? "ok" : "failed");
-        debug_led_shift_result(up, ok);
-    }
+        last_press_ms = now;
 
-    arm_wakeup_and_poweroff();
-    return 0;
+        run_once(pending_action > 0, pending_action < 0);
+    }
+#else    
+	uint32_t reset_cause = 0;
+	hwinfo_get_reset_cause(&reset_cause);
+
+	if (!(reset_cause & NON_WAKEUP_RESET_REASON)) {
+		gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
+		gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
+
+		bool up	= gpio_pin_get_dt(&btn_up) > 0;
+		bool down = gpio_pin_get_dt(&btn_down) > 0;
+
+		if (up || down) run_once(up, down);
+	}
+
+	arm_wakeup_and_poweroff();
+#endif
+	return 0;
 }

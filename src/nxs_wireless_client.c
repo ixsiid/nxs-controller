@@ -45,6 +45,13 @@ static bool last_op_ok;
 enum { DISC_AUTH, DISC_CTRL };
 static int disc_target;
 
+static const struct bt_le_conn_param fast_conn_param = {
+    .interval_min = 6,   /* 7.5ms (単位は1.25ms) */
+    .interval_max = 6,
+    .latency = 0,
+    .timeout = 400,      /* 4秒 */
+};
+
 static uint8_t discover_cb(struct bt_conn *c, const struct bt_gatt_attr *attr,
                             struct bt_gatt_discover_params *params)
 {
@@ -55,9 +62,12 @@ static uint8_t discover_cb(struct bt_conn *c, const struct bt_gatt_attr *attr,
         } else {
             ctrl_handle = chrc->value_handle;
         }
+        printk("discover_cb: found handle=0x%04x\n", chrc->value_handle);
         last_op_ok = true;
+        k_sem_give(&sem_discovered);      /* ← 抜けていた。これがないとタイムアウトまで5秒待たされる */
         return BT_GATT_ITER_STOP;
     }
+    printk("discover_cb: not found (target=%d)\n", disc_target);
     k_sem_give(&sem_discovered);
     return BT_GATT_ITER_STOP;
 }
@@ -82,6 +92,7 @@ static bool discover_characteristic(const struct bt_uuid *uuid, int target)
 
 static void write_cb(struct bt_conn *c, uint8_t err, struct bt_gatt_write_params *params)
 {
+    printk("write_cb: att_err=0x%02x handle=0x%04x\n", err, params->handle);
     last_op_ok = (err == 0);
     k_sem_give(&sem_written);
 }
@@ -106,12 +117,14 @@ static bool gatt_write(uint16_t handle, const uint8_t *data, size_t len)
 
 static void connected_cb(struct bt_conn *c, uint8_t err)
 {
+    printk("connected_cb: err=0x%02x\n", err);
     last_op_ok = (err == 0);
     k_sem_give(&sem_connected);
 }
 
 static void disconnected_cb(struct bt_conn *c, uint8_t reason)
 {
+    printk("disconnected_cb: reason=0x%02x\n", reason);
     k_sem_give(&sem_disconnected);
 }
 
@@ -134,19 +147,56 @@ bool nxs_connect(void)
     auth_handle = 0;
     ctrl_handle = 0;
 
-    if (bt_conn_le_create(&peer_addr, BT_CONN_LE_CREATE_CONN, BT_LE_CONN_PARAM_DEFAULT, &conn)) {
-        return false;
+    struct bt_conn *existing = bt_conn_lookup_addr_le(BT_ID_DEFAULT, &peer_addr);
+    if (existing) {
+        struct bt_conn_info info;
+        bt_conn_get_info(existing, &info);
+
+        if (info.state == BT_CONN_STATE_CONNECTED) {
+            printk("reusing existing connected conn\n");
+            conn = existing; /* lookupで得た参照をそのまま保持 */
+        } else if (info.state == BT_CONN_STATE_CONNECTING) {
+            printk("reusing existing connecting conn, waiting...\n");
+            conn = existing;
+            k_sem_take(&sem_connected, K_SECONDS(5));
+            if (!last_op_ok) {
+                printk("connect failed or timed out\n");
+                return false;
+            }
+        } else {
+            /* CONNECTING/CONNECTEDでなければ本当に不要な残骸なので片付ける */
+            printk("stale conn (state=%d), cleaning up\n", info.state);
+            bt_conn_unref(existing);
+        }
     }
 
-    k_sem_take(&sem_connected, K_SECONDS(5));
-    if (!last_op_ok) {
-        conn = NULL;
-        return false;
+    if (!conn) {
+        int err = bt_conn_le_create(&peer_addr, BT_CONN_LE_CREATE_CONN, &fast_conn_param, &conn);
+        printk("bt_conn_le_create: err=%d\n", err);
+        if (err) {
+            return false;
+        }
+
+        k_sem_take(&sem_connected, K_SECONDS(5));
+        if (!last_op_ok) {
+            printk("connect failed or timed out\n");
+            conn = NULL;
+            return false;
+        }
     }
 
-    if (!discover_characteristic(&nxs_auth_uuid.uuid, DISC_AUTH)) goto fail;
-    if (!gatt_write(auth_handle, nxs_pin, sizeof(nxs_pin))) goto fail;
-    if (!discover_characteristic(&nxs_ctrl_uuid.uuid, DISC_CTRL)) goto fail;
+    if (!discover_characteristic(&nxs_auth_uuid.uuid, DISC_AUTH)) {
+        printk("auth characteristic discover failed\n");
+        goto fail;
+    }
+    if (!gatt_write(auth_handle, nxs_pin, sizeof(nxs_pin))) {
+        printk("pin write failed\n");
+        goto fail;
+    }
+    if (!discover_characteristic(&nxs_ctrl_uuid.uuid, DISC_CTRL)) {
+        printk("control characteristic discover failed\n");
+        goto fail;
+    }
 
     return true;
 

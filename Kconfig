@@ -7,6 +7,14 @@ config APP_DEBUG_LED
 	  シフトアップ/ダウンの成功・失敗をオンボードRGB LEDの点滅で示す。
 	  GPIO操作が増えるため、省電力を優先する通常ビルドでは無効のままにする。
 
+config APP_DEBUG_CONSOLE
+	bool "Enable USB CDC ACM console and stay awake for debugging"
+	default n
+	select APP_DEBUG_LED
+	help
+	  USBシリアルコンソールを有効化し、System OFFに落とさない。
+	  ボタン入力を繰り返し受け付け続ける。省電力機能無効化
+
 endmenu
 
 source "Kconfig.zephyr"

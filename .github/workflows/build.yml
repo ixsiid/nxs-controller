@@ -46,12 +46,26 @@ jobs:
           cd ~/zephyr-sdk-1.0.1
           ./setup.sh -t arm-zephyr-eabi -h -c
 
+      - name: Generate nxs_macaddr.h from secrets
+        env:
+          NXS_MAC: ${{ secrets.NXS_MAC }}
+          NXS_PIN: ${{ secrets.NXS_PIN }}
+        run: |
+          test -n "$NXS_MAC" && test ${#NXS_PIN} -eq 8 || { echo "NXS_MAC / NXS_PIN secrets are missing or malformed"; exit 1; }
+          pin=$(echo "$NXS_PIN" | sed -E 's/(..)(..)(..)(..)/0x\1, 0x\2, 0x\3, 0x\4/')
+          cat > src/nxs_macaddr.h <<EOF
+          #pragma once
+          #include <stdint.h>
+          #define NXS_MAC "${NXS_MAC}"
+          static const uint8_t NXS_PIN[4] = {${pin}};
+          EOF
+
       - name: Init west workspace
         run: |
           west init -l .
           west update
           west zephyr-export
-          pip install -r zephyr/scripts/requirements.txt
+          pip install -r ../zephyr/scripts/requirements.txt
 
       - name: Build firmware (${{ matrix.conf }})
         run: |
