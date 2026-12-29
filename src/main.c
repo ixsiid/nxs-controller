@@ -15,9 +15,11 @@
 static const struct gpio_dt_spec btn_up	  = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 static const struct gpio_dt_spec btn_down = GPIO_DT_SPEC_GET(DT_ALIAS(sw1), gpios);
 
-static struct gpio_callback btn_up_cb, btn_down_cb;
 static K_SEM_DEFINE(sem_button, 0, 1);
 static int action; /* 1=up, -1=down */
+
+#if defined(CONFIG_APP_DEBUG_CONSOLE)
+static struct gpio_callback btn_up_cb, btn_down_cb;
 
 static void btn_up_handler(const struct device* dev, struct gpio_callback* cb, uint32_t pins) {
 	printk("btn_up_handler fired\n");
@@ -60,6 +62,7 @@ static void buttons_init_edge(void) {
 	ret = gpio_add_callback(btn_down.port, &btn_down_cb);
 	printk("add_callback btn_down: %d\n", ret);
 }
+#endif
 
 #if DT_NODE_EXISTS(DT_NODELABEL(p25q16h))
 static const struct device* ext_flash = DEVICE_DT_GET(DT_NODELABEL(p25q16h));
@@ -85,6 +88,14 @@ static void arm_wakeup_and_poweroff(void) {
 
 static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 	printk("run once\n");
+    if (!(
+        action == 1 ||
+        action == -1
+    )) {
+	    printk("No supported action: %d\n", action);
+        return;
+    }
+
 	bt_enable(NULL);
 	printk("bt enabled\n");
 	nxs_client_init(NXS_MAC, NXS_PIN);
@@ -106,9 +117,8 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 }
 
 int main(void) {
-	debug_console_wait_ready();
-
 #if defined(CONFIG_APP_DEBUG_CONSOLE)
+	debug_console_wait_ready();
 	/* デバッグ時: System OFFに落とさず、エッジ割り込みで
 	   ボタン入力を繰り返し受け付け続ける */
 	printk("NXS remote (debug console build)\n");
@@ -129,10 +139,11 @@ int main(void) {
 		gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
 		gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
 
-		bool up	= gpio_pin_get_dt(&btn_up) > 0;
-		bool down = gpio_pin_get_dt(&btn_down) > 0;
+        if (gpio_pin_get_dt(&btn_up) > 0) action = 1;
+		else if (gpio_pin_get_dt(&btn_down) > 0) action = -1;
+        else action = 0;
 
-		if (up || down) run_once(up ? 1 : down ? -1 : 0);
+		run_once(action);
 	}
 
 	arm_wakeup_and_poweroff();

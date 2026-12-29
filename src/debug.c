@@ -69,7 +69,7 @@ void debug_console_wait_ready(void)
 #else /* !CONFIG_APP_DEBUG_LED */
 
 void debug_led_init(void) {}
-void debug_led_shift_result(bool up, bool ok) {}
+void debug_led_shift_result(int action, bool ok) {}
 void debug_console_wait_ready(void) {}
 void button_init_edge(void) {}
 
