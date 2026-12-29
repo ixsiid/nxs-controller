@@ -29,7 +29,7 @@ jobs:
 
       - name: Cache Zephyr SDK archive
         id: cache-sdk
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/zephyr-sdk-1.0.1
           key: zephyr-sdk-1.0.1-linux-x86_64-gnu
@@ -79,7 +79,7 @@ jobs:
         run: cp build/zephyr/zephyr.uf2 nxs-controller-${{ matrix.conf }}.uf2
 
       - name: Upload UF2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nxs-controller-${{ matrix.conf }}-firmware
           path: nxs-controller-${{ matrix.conf }}.uf2
