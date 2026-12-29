@@ -12,55 +12,53 @@
 
 #define NON_WAKEUP_RESET_REASON (RESET_PIN | RESET_SOFTWARE | RESET_POR | RESET_DEBUG)
 
-static const struct gpio_dt_spec btn_up   = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
+static const struct gpio_dt_spec btn_up	  = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 static const struct gpio_dt_spec btn_down = GPIO_DT_SPEC_GET(DT_ALIAS(sw1), gpios);
 
 static struct gpio_callback btn_up_cb, btn_down_cb;
 static K_SEM_DEFINE(sem_button, 0, 1);
-static int pending_action; /* 1=up, -1=down */
+static int action; /* 1=up, -1=down */
 
-static void btn_up_handler(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
-{
-    printk("btn_up_handler fired\n");
-    pending_action = 1;
-    k_sem_give(&sem_button);
+static void btn_up_handler(const struct device* dev, struct gpio_callback* cb, uint32_t pins) {
+	printk("btn_up_handler fired\n");
+	action = 1;
+	k_sem_give(&sem_button);
 }
 
-static void btn_down_handler(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
-{
-    printk("btn_down_handler fired\n");
-    pending_action = -1;
-    k_sem_give(&sem_button);
+static void btn_down_handler(const struct device* dev, struct gpio_callback* cb, uint32_t pins) {
+	printk("btn_down_handler fired\n");
+	action = -1;
+	k_sem_give(&sem_button);
 }
 
 static void buttons_init_edge(void) {
-    printk("run button init edge\n");
-    int ret;
+	printk("run button init edge\n");
+	int ret;
 
-    if (!gpio_is_ready_dt(&btn_up) || !gpio_is_ready_dt(&btn_down)) {
-        printk("button gpio device not ready\n");
-        return;
-    }
+	if (!gpio_is_ready_dt(&btn_up) || !gpio_is_ready_dt(&btn_down)) {
+		printk("button gpio device not ready\n");
+		return;
+	}
 
-    ret = gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
-    printk("configure btn_up: %d\n", ret);
+	ret = gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
+	printk("configure btn_up: %d\n", ret);
 
-    ret = gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
-    printk("configure btn_down: %d\n", ret);
+	ret = gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
+	printk("configure btn_down: %d\n", ret);
 
-    ret = gpio_pin_interrupt_configure_dt(&btn_up, GPIO_INT_EDGE_TO_ACTIVE);
-    printk("interrupt configure btn_up: %d\n", ret);
+	ret = gpio_pin_interrupt_configure_dt(&btn_up, GPIO_INT_EDGE_TO_ACTIVE);
+	printk("interrupt configure btn_up: %d\n", ret);
 
-    ret = gpio_pin_interrupt_configure_dt(&btn_down, GPIO_INT_EDGE_TO_ACTIVE);
-    printk("interrupt configure btn_down: %d\n", ret);
+	ret = gpio_pin_interrupt_configure_dt(&btn_down, GPIO_INT_EDGE_TO_ACTIVE);
+	printk("interrupt configure btn_down: %d\n", ret);
 
-    gpio_init_callback(&btn_up_cb, btn_up_handler, BIT(btn_up.pin));
-    ret = gpio_add_callback(btn_up.port, &btn_up_cb);
-    printk("add_callback btn_up: %d\n", ret);
+	gpio_init_callback(&btn_up_cb, btn_up_handler, BIT(btn_up.pin));
+	ret = gpio_add_callback(btn_up.port, &btn_up_cb);
+	printk("add_callback btn_up: %d\n", ret);
 
-    gpio_init_callback(&btn_down_cb, btn_down_handler, BIT(btn_down.pin));
-    ret = gpio_add_callback(btn_down.port, &btn_down_cb);
-    printk("add_callback btn_down: %d\n", ret);
+	gpio_init_callback(&btn_down_cb, btn_down_handler, BIT(btn_down.pin));
+	ret = gpio_add_callback(btn_down.port, &btn_down_cb);
+	printk("add_callback btn_down: %d\n", ret);
 }
 
 #if DT_NODE_EXISTS(DT_NODELABEL(p25q16h))
@@ -85,7 +83,7 @@ static void arm_wakeup_and_poweroff(void) {
 	sys_poweroff();
 }
 
-static void run_once(bool up, bool down) {
+static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 	printk("run once\n");
 	bt_enable(NULL);
 	printk("bt enabled\n");
@@ -96,36 +94,34 @@ static void run_once(bool up, bool down) {
 
 	int retry = 3;
 	bool ok	= false;
+
+	printk("shift %s (%d): ", action == 1 ? "up" : action == -1 ? "down" : "unknown", action);
 	while (retry-- && !ok) {
-		ok = up ? nxs_connect_up_disconnect()
-			   : nxs_connect_down_disconnect();
+		ok = action ==  1 ? nxs_connect_up_disconnect()
+		   : action == -1 ? nxs_connect_down_disconnect()
+		   : 1;
 	}
-	printk("shift %s: %s\n", up ? "up" : "down", ok ? "ok" : "failed");
-	debug_led_shift_result(up, ok);
+	printk("%s\n", ok ? "ok" : "failed");
+	debug_led_shift_result(action, ok);
 }
 
 int main(void) {
 	debug_console_wait_ready();
 
 #if defined(CONFIG_APP_DEBUG_CONSOLE)
-    /* デバッグ時: System OFFに落とさず、エッジ割り込みで
-       ボタン入力を繰り返し受け付け続ける */
-    printk("NXS remote (debug console build)\n");
-    buttons_init_edge(); /* GPIO_INT_EDGE_TO_ACTIVEでの通常割り込み版 */
-    
-    int64_t last_press_ms = 0;
-    while (1) {
-        k_sem_take(&sem_button, K_FOREVER);
+	/* デバッグ時: System OFFに落とさず、エッジ割り込みで
+	   ボタン入力を繰り返し受け付け続ける */
+	printk("NXS remote (debug console build)\n");
+	buttons_init_edge(); /* GPIO_INT_EDGE_TO_ACTIVEでの通常割り込み版 */
 
-        int64_t now = k_uptime_get();
-        if (now - last_press_ms < 300) {
-            continue; /* 直前の処理から300ms以内の再発火は無視 */
-        }
-        last_press_ms = now;
+	while (1) {
+		k_sem_take(&sem_button, K_FOREVER);
 
-        run_once(pending_action > 0, pending_action < 0);
-    }
-#else    
+		run_once(action);
+		k_msleep(300);
+		k_sem_reset(&sem_button);
+	}
+#else
 	uint32_t reset_cause = 0;
 	hwinfo_get_reset_cause(&reset_cause);
 
@@ -136,7 +132,7 @@ int main(void) {
 		bool up	= gpio_pin_get_dt(&btn_up) > 0;
 		bool down = gpio_pin_get_dt(&btn_down) > 0;
 
-		if (up || down) run_once(up, down);
+		if (up || down) run_once(up ? 1 : down ? -1 : 0);
 	}
 
 	arm_wakeup_and_poweroff();

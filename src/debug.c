@@ -30,14 +30,14 @@ static void blink(const struct gpio_dt_spec *led, int times, int on_ms, int off_
     }
 }
 
-void debug_led_shift_result(bool up, bool ok)
+void debug_led_shift_result(int action, bool ok)
 {
     if (!ok) {
         blink(&led_red, 3, 100, 100);   /* 失敗: 赤3回点滅（上下共通） */
         return;
     }
     /* 成功: 方向で色を分ける（アップ=緑、ダウン=青） */
-    blink(up ? &led_green : &led_blue, 1, 300, 0);
+    blink(action == 1 ? &led_green : action == -1 ? &led_blue : &led_red, 1, 300, 0);
 }
 
 
