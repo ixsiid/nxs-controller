@@ -2,6 +2,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/hwinfo.h>
+#include <zephyr/drivers/watchdog.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/sys/poweroff.h>
 #include <zephyr/bluetooth/bluetooth.h>
@@ -10,13 +11,33 @@
 #include "nxs_macaddr.h"
 #include "debug.h"
 
-#define NON_WAKEUP_RESET_REASON (RESET_PIN | RESET_SOFTWARE | RESET_POR | RESET_DEBUG)
+#define NON_WAKEUP_RESET_REASON (\
+    RESET_PIN | RESET_SOFTWARE | \
+    RESET_POR | RESET_DEBUG |\
+    RESET_WATCHDOG | RESET_CPU_LOCKUP)
 
 static const struct gpio_dt_spec btn_up	  = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 static const struct gpio_dt_spec btn_down = GPIO_DT_SPEC_GET(DT_ALIAS(sw1), gpios);
 
 static K_SEM_DEFINE(sem_button, 0, 1);
 static int action; /* 1=up, -1=down */
+
+#define SHIFT_TIMEOUT_MS 4000
+#define WDT_TIMEOUT_MS 4000
+static int watchdog_start() {
+    const struct device* wdt = DEVICE_DT_GET(DT_NODELABEL(wdt0));
+    const struct wdt_timeout_cfg cfg = {
+        .window = {.min = 0, .max = WDT_TIMEOUT_MS},
+        .flags = WDT_FLAG_RESET_SOC,
+    };
+
+    if (!device_is_ready(wdt)) return -ENODEV;
+
+    int channel = wdt_install_timeout(wdt, &cfg);
+    if (channel < 0) return channel;
+
+    return wdt_setup(wdt, WDT_OPT_PAUSE_HALTED_BY_DBG);
+}
 
 #if defined(CONFIG_APP_DEBUG_CONSOLE)
 static struct gpio_callback btn_up_cb, btn_down_cb;
@@ -104,14 +125,12 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 	printk("led initiated\n");
 
 	int retry = 3;
-	bool ok	= false;
 
 	printk("shift %s (%d): ", action == 1 ? "up" : action == -1 ? "down" : "unknown", action);
-	while (retry-- && !ok) {
-		ok = action ==  1 ? nxs_connect_up_disconnect()
-		   : action == -1 ? nxs_connect_down_disconnect()
-		   : 1;
-	}
+    bool ok = action ==  1 ? nxs_connect_up_disconnect(SHIFT_TIMEOUT_MS)
+        : action == -1 ? nxs_connect_down_disconnect(SHIFT_TIMEOUT_MS)
+        : true;
+           
 	printk("%s\n", ok ? "ok" : "failed");
 	debug_led_shift_result(action, ok);
 }
@@ -132,6 +151,8 @@ int main(void) {
 		k_sem_reset(&sem_button);
 	}
 #else
+    watchdog_start();
+
 	uint32_t reset_cause = 0;
 	hwinfo_get_reset_cause(&reset_cause);
 

@@ -9,5 +9,5 @@ bool nxs_disconnect(void);
 bool nxs_up(void);
 bool nxs_down(void);
 
-bool nxs_connect_up_disconnect(void);
-bool nxs_connect_down_disconnect(void);
+bool nxs_connect_up_disconnect(int32_t timeout_ms);
+bool nxs_connect_down_disconnect(int32_t timeout_ms);
