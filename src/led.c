@@ -10,8 +10,8 @@ void led_init(void) {
 	gpio_pin_configure_dt(&led_blue, GPIO_OUTPUT_INACTIVE);
 }
 
-static void blink(const struct gpio_dt_spec* led, int times, int on_ms, int off_ms) {
-	for (int i = 0; i < times; i++) {
+static void blink(const struct gpio_dt_spec* led, uint32_t times, int on_ms, int off_ms) {
+	for (uint32_t i = 0; i < times; i++) {
 		gpio_pin_set_dt(led, 1);
 		k_msleep(on_ms);
 		gpio_pin_set_dt(led, 0);
@@ -21,7 +21,7 @@ static void blink(const struct gpio_dt_spec* led, int times, int on_ms, int off_
 	}
 }
 
-void led_shift_result(int action, int err) {
+void led_shift_result(int action, uint32_t err) {
 	if (err) {
 		blink(&led_red, err, 150, 200);
 		return;

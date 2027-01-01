@@ -124,20 +124,20 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 	printk("nxs client initiated\n");
 
 	printk("shift %s (%d): ", action == 1 ? "up" : action == -1 ? "down" : "unknown", action);
-    bool ok = action ==  1 ? nxs_connect_up_disconnect(SHIFT_TIMEOUT_MS)
-        : action == -1 ? nxs_connect_down_disconnect(SHIFT_TIMEOUT_MS)
-        : true;
+    enum nxs_result result = action ==  1 ? nxs_connect_up_disconnect(SHIFT_TIMEOUT_MS)
+                           : action == -1 ? nxs_connect_down_disconnect(SHIFT_TIMEOUT_MS)
+                           : NXS_ERR_UNDEFINED_ACTION;
            
-	printk("%s\n", ok ? "ok" : "failed");
-	led_shift_result(action, ok);
+	printk("%s(%d)\n", result == NXS_OK ? "ok" : "failed");
+	led_shift_result(action, result);
 }
 
 int main(void) {
-    led_init();
-	printk("led initiated\n");
-    led_watchdog_reset();
     
 #if defined(CONFIG_APP_DEBUG_CONSOLE)
+    led_init();
+	printk("led initiated\n");
+
 	debug_console_wait_ready();
 	/* デバッグ時: System OFFに落とさず、エッジ割り込みで
 	   ボタン入力を繰り返し受け付け続ける */
@@ -152,15 +152,9 @@ int main(void) {
 		k_sem_reset(&sem_button);
 	}
 #else
-    watchdog_start();
-
 	uint32_t reset_cause = 0;
 	hwinfo_get_reset_cause(&reset_cause);
-
-    if (reset_cause & RESET_WATCHDOG) {
-        led_watchdog_reset();
-    }
-    
+    // ボタン入力は、起動後なるべく早いタイミングで確認する
     if (!(reset_cause & NON_WAKEUP_RESET_REASON)) {
 		gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
 		gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
@@ -168,9 +162,17 @@ int main(void) {
         if (gpio_pin_get_dt(&btn_up) > 0) action = 1;
 		else if (gpio_pin_get_dt(&btn_down) > 0) action = -1;
         else action = 0;
-
-		run_once(action);
 	}
+
+    led_init();
+	printk("led initiated\n");
+
+    led_shift_result(action, NXS_OK);
+
+    watchdog_start();
+
+    if (reset_cause & RESET_WATCHDOG) led_watchdog_reset();
+    if (!(reset_cause & NON_WAKEUP_RESET_REASON)) run_once(action);
 
 	arm_wakeup_and_poweroff();
 #endif

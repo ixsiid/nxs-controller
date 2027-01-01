@@ -11,6 +11,7 @@ enum nxs_result {
     NXS_ERR_CONNECT,
     NXS_ERR_BLE_CREATION,
 
+    NXS_ERR_UNDEFINED_ACTION,
     NXS_ERR_UNKNOWN,
 
     NXS_WRITE_OK,
