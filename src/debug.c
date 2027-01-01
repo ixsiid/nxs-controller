@@ -1,6 +1,11 @@
 #include "debug.h"
 
 #if defined(CONFIG_APP_DEBUG_CONSOLE)
+
+#include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/uart.h>
+
 #define DTR_WAIT_TIMEOUT_MS 3000
 #define DTR_POLL_INTERVAL_MS 100
 
@@ -29,6 +34,5 @@ void debug_console_wait_ready(void)
 #else /* !CONFIG_APP_DEBUG_CONSOLE */
 
 void debug_console_wait_ready(void) {}
-void button_init_edge(void) {}
 
 #endif
