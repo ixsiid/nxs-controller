@@ -5,4 +5,5 @@ target_sources(app PRIVATE
 	src/main.c
 	src/nxs_wireless_client.c
 	src/debug.c
+	src/led.c
 )

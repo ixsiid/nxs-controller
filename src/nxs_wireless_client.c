@@ -105,12 +105,14 @@ static bool discover_characteristic(const struct bt_uuid* uuid, int target) {
 	disc_params.type		= BT_GATT_DISCOVER_CHARACTERISTIC;
 
 	int err;
-	if (err = bt_gatt_discover(conn, &disc_params)) {
+    err = bt_gatt_discover(conn, &disc_params);
+	if (err) {
 		printk("bt_gatt_discover: err=%d\n", err);
 		return false;
 	}
 
-	if (err = k_sem_take(&sem_discovered, wait_for(5000))) {
+    err = k_sem_take(&sem_discovered, wait_for(5000));
+	if (err) {
 		printk("discover timed out: err=%d\n", err);
 	}
 	return last_op_ok;
@@ -135,12 +137,14 @@ static enum write_result gatt_write(uint16_t handle, const uint8_t* data, size_t
 	write_params.length = len;
 
 	int err;
-	if (err = bt_gatt_write(conn, &write_params)) {
+    err = bt_gatt_write(conn, &write_params);
+	if (err) {
 		printk("bt_gatt_write: err=%d\n", err);
 		return WRITE_NOT_SENT;
 	}
 
-	if (err = k_sem_take(&sem_written, timeout)) {
+    err = k_sem_take(&sem_written, timeout);
+	if (err) {
 		printk("write timed out: err=%d\n", err);
 		return WRITE_UNCONFIRMED;
 	}
@@ -186,14 +190,16 @@ bool nxs_connect(void) {
 	last_op_ok = false;
 
 	int err;
-	if (err = bt_conn_le_create(&peer_addr, BT_CONN_LE_CREATE_CONN, &fast_conn_param, &conn)) {
+    err = bt_conn_le_create(&peer_addr, BT_CONN_LE_CREATE_CONN, &fast_conn_param, &conn);
+	if (err) {
 		printk("bt_conn_le_create: err=%d\n", err);
 		conn = NULL;
         k_sem_give(&sem_conn_free);
 		return false;
 	}
 
-	if (err = k_sem_take(&sem_connected, wait_for(5000))) {
+    err = k_sem_take(&sem_connected, wait_for(5000));
+	if (err) {
 		printk("connect timed out, cancel: err=%d\n", err);
 		bt_conn_disconnect(conn, BT_HCI_ERR_LOCALHOST_TERM_CONN);
         k_sem_take(&sem_connected, K_SECONDS(1));
@@ -234,10 +240,12 @@ bool nxs_disconnect(void) {
 	k_sem_reset(&sem_disconnected);
 
 	int err;
-	if (err = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN)) {
+    err = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	if (err) {
 		printk("bt_conn_disconnect: err=%d\n", err);
 	} else {
-		if (err = k_sem_take(&sem_disconnected, K_SECONDS(1))) {
+        err = k_sem_take(&sem_disconnected, K_SECONDS(1));
+		if (err) {
 			printk("disconnect timed out: err = %d\n", err);
 		}
     }

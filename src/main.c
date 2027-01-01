@@ -9,6 +9,7 @@
 
 #include "nxs_wireless_client.h"
 #include "nxs_macaddr.h"
+#include "led.h"
 #include "debug.h"
 
 #define NON_WAKEUP_RESET_REASON (\
@@ -23,7 +24,7 @@ static K_SEM_DEFINE(sem_button, 0, 1);
 static int action; /* 1=up, -1=down */
 
 #define SHIFT_TIMEOUT_MS 4000
-#define WDT_TIMEOUT_MS 4000
+#define WDT_TIMEOUT_MS 8000
 static int watchdog_start() {
     const struct device* wdt = DEVICE_DT_GET(DT_NODELABEL(wdt0));
     const struct wdt_timeout_cfg cfg = {
@@ -123,8 +124,6 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 	printk("nxs client initiated\n");
 	debug_led_init();
 	printk("led initiated\n");
-
-	int retry = 3;
 
 	printk("shift %s (%d): ", action == 1 ? "up" : action == -1 ? "down" : "unknown", action);
     bool ok = action ==  1 ? nxs_connect_up_disconnect(SHIFT_TIMEOUT_MS)
