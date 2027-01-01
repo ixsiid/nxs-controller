@@ -1,6 +1,6 @@
 #include "debug.h"
 
-#if defined(CONFIG_APP_DEBUG_LED)
+#if defined(CONFIG_APP_DEBUG_CONSOLE)
 #define DTR_WAIT_TIMEOUT_MS 3000
 #define DTR_POLL_INTERVAL_MS 100
 
@@ -26,7 +26,7 @@ void debug_console_wait_ready(void)
     k_msleep(200); /* ホスト側の受信バッファが安定するまで少し待つ */
 }
 
-#else /* !CONFIG_APP_DEBUG_LED */
+#else /* !CONFIG_APP_DEBUG_CONSOLE */
 
 void debug_console_wait_ready(void) {}
 void button_init_edge(void) {}

@@ -7,7 +7,7 @@ static const struct gpio_dt_spec led_red   = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gp
 static const struct gpio_dt_spec led_green = GPIO_DT_SPEC_GET(DT_ALIAS(led1), gpios);
 static const struct gpio_dt_spec led_blue  = GPIO_DT_SPEC_GET(DT_ALIAS(led2), gpios);
 
-void debug_led_init(void)
+void led_init(void)
 {
     gpio_pin_configure_dt(&led_red, GPIO_OUTPUT_INACTIVE);
     gpio_pin_configure_dt(&led_green, GPIO_OUTPUT_INACTIVE);
@@ -26,7 +26,7 @@ static void blink(const struct gpio_dt_spec *led, int times, int on_ms, int off_
     }
 }
 
-void debug_led_shift_result(int action, bool ok)
+void led_shift_result(int action, bool ok)
 {
     if (!ok) {
         blink(&led_red, 3, 100, 100);   /* 失敗: 赤3回点滅（上下共通） */

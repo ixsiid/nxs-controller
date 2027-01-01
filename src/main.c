@@ -122,7 +122,7 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 	printk("bt enabled\n");
 	nxs_client_init(NXS_MAC, NXS_PIN);
 	printk("nxs client initiated\n");
-	debug_led_init();
+	led_init();
 	printk("led initiated\n");
 
 	printk("shift %s (%d): ", action == 1 ? "up" : action == -1 ? "down" : "unknown", action);
@@ -131,7 +131,7 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
         : true;
            
 	printk("%s\n", ok ? "ok" : "failed");
-	debug_led_shift_result(action, ok);
+	led_shift_result(action, ok);
 }
 
 int main(void) {
