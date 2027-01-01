@@ -135,6 +135,7 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 int main(void) {
     led_init();
 	printk("led initiated\n");
+    led_watchdog_reset();
     
 #if defined(CONFIG_APP_DEBUG_CONSOLE)
 	debug_console_wait_ready();
