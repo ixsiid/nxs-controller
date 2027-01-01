@@ -46,12 +46,6 @@ static bool last_op_ok;
 #define NXS_ATTEMPTS 3
 #define NXS_RETRY_DELAY_MS 65
 
-enum write_result {
-    WRITE_OK,          // 正常終了
-    WRITE_NOT_SENT,    // 送信していない
-    WRITE_UNCONFIRMED, // 送信したが、送信結果不明
-};
-
 static k_timepoint_t deadline;
 static k_timeout_t wait_for(int max_ms) {
     k_timeout_t left = sys_timepoint_timeout(deadline);
@@ -124,8 +118,8 @@ static void write_cb(struct bt_conn* c, uint8_t err, struct bt_gatt_write_params
 	k_sem_give(&sem_written);
 }
 
-static enum write_result gatt_write(uint16_t handle, const uint8_t* data, size_t len, k_timeout_t timeout) {
-	if (!handle) return WRITE_NOT_SENT;
+static enum nxs_result gatt_write(uint16_t handle, const uint8_t* data, size_t len, k_timeout_t timeout) {
+	if (!handle) return NXS_WRITE_NOT_SENT;
 
 	last_op_ok = false;
 	k_sem_reset(&sem_written);
@@ -140,15 +134,15 @@ static enum write_result gatt_write(uint16_t handle, const uint8_t* data, size_t
     err = bt_gatt_write(conn, &write_params);
 	if (err) {
 		printk("bt_gatt_write: err=%d\n", err);
-		return WRITE_NOT_SENT;
+		return NXS_WRITE_NOT_SENT;
 	}
 
     err = k_sem_take(&sem_written, timeout);
 	if (err) {
 		printk("write timed out: err=%d\n", err);
-		return WRITE_UNCONFIRMED;
+		return NXS_WRITE_UNCONFIRMED;
 	}
-	return last_op_ok ? WRITE_OK : WRITE_UNCONFIRMED;
+	return last_op_ok ? NXS_WRITE_OK : NXS_WRITE_UNCONFIRMED;
 }
 
 static void connected_cb(struct bt_conn* c, uint8_t err) {
@@ -178,7 +172,7 @@ void nxs_client_init(const char* peer_address_str, const uint8_t pin[4]) {
 	memcpy(nxs_pin, pin, 4);
 }
 
-bool nxs_connect(void) {
+enum nxs_result nxs_connect(void) {
 	auth_handle = 0;
 	ctrl_handle = 0;
 
@@ -195,7 +189,7 @@ bool nxs_connect(void) {
 		printk("bt_conn_le_create: err=%d\n", err);
 		conn = NULL;
         k_sem_give(&sem_conn_free);
-		return false;
+		return NXS_ERR_BLE_CREATION;
 	}
 
     err = k_sem_take(&sem_connected, wait_for(5000));
@@ -211,27 +205,26 @@ bool nxs_connect(void) {
 		/* 失敗でも、bt_conn_le_create で得た参照は必ず解放する */
 		bt_conn_unref(conn);
 		conn = NULL;
-		return false;
+		return NXS_ERR_CONNECT;
 	}
 
 	if (!discover_characteristic(&nxs_auth_uuid.uuid, DISC_AUTH)) {
 		printk("auth characteristic discover failed\n");
-		goto fail;
+        nxs_disconnect();
+        return NXS_ERR_AUTH;
 	}
-	if (gatt_write(auth_handle, nxs_pin, sizeof(nxs_pin), wait_for(5000)) != WRITE_OK) {
+	if (gatt_write(auth_handle, nxs_pin, sizeof(nxs_pin), wait_for(5000)) != NXS_WRITE_OK) {
 		printk("pin write failed\n");
-		goto fail;
+        nxs_disconnect();
+		return NXS_ERR_GATT_WRITE;
 	}
 	if (!discover_characteristic(&nxs_ctrl_uuid.uuid, DISC_CTRL)) {
 		printk("control characteristic discover failed\n");
-		goto fail;
+        nxs_disconnect();
+		return NXS_ERR_DISCOVER;
 	}
 
-	return true;
-
-fail:
-	nxs_disconnect();
-	return false;
+	return NXS_OK;
 }
 
 bool nxs_disconnect(void) {
@@ -255,10 +248,11 @@ bool nxs_disconnect(void) {
 	return true;
 }
 
-bool nxs_up(void) { return gatt_write(ctrl_handle, command_shift_up, sizeof(command_shift_up), K_SECONDS(2)) == WRITE_OK; }
-bool nxs_down(void) { return gatt_write(ctrl_handle, command_shift_down, sizeof(command_shift_down), K_SECONDS(2)) == WRITE_OK; }
+bool nxs_up(void) { return gatt_write(ctrl_handle, command_shift_up, sizeof(command_shift_up), K_SECONDS(2)) == NXS_WRITE_OK; }
+bool nxs_down(void) { return gatt_write(ctrl_handle, command_shift_down, sizeof(command_shift_down), K_SECONDS(2)) == NXS_WRITE_OK; }
 
-static bool shift_with_retry(const uint8_t* command, size_t len, int32_t timeout_ms) {
+static enum nxs_result shift_with_retry(const uint8_t* command, size_t len, int32_t timeout_ms) {
+    enum nxs_result result = NXS_ERR_UNKNOWN;
 	deadline = sys_timepoint_calc(K_MSEC(timeout_ms));
 
 	for (int attempt = 1; attempt <= NXS_ATTEMPTS; attempt++) {
@@ -266,7 +260,8 @@ static bool shift_with_retry(const uint8_t* command, size_t len, int32_t timeout
 		if (sys_timepoint_expired(deadline)) break;
 		printk("attempt %d/%d\n", attempt, NXS_ATTEMPTS);
 
-		if (!nxs_connect()) continue;
+        result = nxs_connect();
+		if (result != NXS_OK) continue;
 
 		/* 締め切り後は送らない。忘れた頃に変速するのを防ぐ */
 		if (sys_timepoint_expired(deadline)) {
@@ -275,18 +270,19 @@ static bool shift_with_retry(const uint8_t* command, size_t len, int32_t timeout
 		}
 
 		/* 送信後の応答待ちは締め切りで打ち切らない */
-		enum write_result result = gatt_write(ctrl_handle, command, len, K_SECONDS(2));
+		result = gatt_write(ctrl_handle, command, len, K_SECONDS(2));
 		nxs_disconnect();
 
-		if (result != WRITE_NOT_SENT) return result == WRITE_OK;
+		if (result != NXS_WRITE_NOT_SENT) break;
 	}
-	return false;
+
+	return result;
 }
 
-bool nxs_connect_up_disconnect(int32_t timeout_ms) {
+enum nxs_result nxs_connect_up_disconnect(int32_t timeout_ms) {
     return shift_with_retry(command_shift_up, sizeof(command_shift_up), timeout_ms);
 }
 
-bool nxs_connect_down_disconnect(int32_t timeout_ms) {
+enum nxs_result nxs_connect_down_disconnect(int32_t timeout_ms) {
     return shift_with_retry(command_shift_down, sizeof(command_shift_down), timeout_ms);
 }

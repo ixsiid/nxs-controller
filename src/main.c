@@ -122,8 +122,6 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 	printk("bt enabled\n");
 	nxs_client_init(NXS_MAC, NXS_PIN);
 	printk("nxs client initiated\n");
-	led_init();
-	printk("led initiated\n");
 
 	printk("shift %s (%d): ", action == 1 ? "up" : action == -1 ? "down" : "unknown", action);
     bool ok = action ==  1 ? nxs_connect_up_disconnect(SHIFT_TIMEOUT_MS)
@@ -135,6 +133,9 @@ static void run_once(int action) {	 // aciton: 1 - up, -1 - down
 }
 
 int main(void) {
+    led_init();
+	printk("led initiated\n");
+    
 #if defined(CONFIG_APP_DEBUG_CONSOLE)
 	debug_console_wait_ready();
 	/* デバッグ時: System OFFに落とさず、エッジ割り込みで
@@ -155,7 +156,11 @@ int main(void) {
 	uint32_t reset_cause = 0;
 	hwinfo_get_reset_cause(&reset_cause);
 
-	if (!(reset_cause & NON_WAKEUP_RESET_REASON)) {
+    if (reset_cause & RESET_WATCHDOG) {
+        led_watchdog_reset();
+    }
+    
+    if (!(reset_cause & NON_WAKEUP_RESET_REASON)) {
 		gpio_pin_configure_dt(&btn_up, GPIO_INPUT);
 		gpio_pin_configure_dt(&btn_down, GPIO_INPUT);
 
